@@ -1,0 +1,197 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  /* Inter is the UI face; Khand is the condensed display face. */
+  --font-sans: var(--font-inter), system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-heading: var(--font-khand), var(--font-inter), system-ui, sans-serif;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/*
+ * Apār One — design tokens derived from the Apār wordmark logo.
+ * Warm vermillion red brand paired with warm neutrals (NOT cool greys).
+ * Condensed display type (Khand) for headings, Inter for UI body,
+ * JetBrains Mono for codes (GSTIN, PAN, invoice numbers, project codes).
+ */
+:root {
+  /* Brand */
+  --apar-red: #e63a1f;
+  --apar-red-deep: #b82f19;
+  --apar-red-soft: #fce6df;
+
+  /* Light theme — warm chrome, paper content. */
+  --background: #f4efec; /* chrome — what the app sits on. */
+  --foreground: #1a1411;
+  --card: #ffffff;
+  --card-foreground: #1a1411;
+  --popover: #ffffff;
+  --popover-foreground: #1a1411;
+
+  --primary: #e63a1f;
+  --primary-foreground: #ffffff;
+  --secondary: #f9f5f2; /* content-2: surface variant */
+  --secondary-foreground: #1a1411;
+  --muted: #f0e9e4; /* hover-ish */
+  --muted-foreground: #6b5f58;
+  --accent: #fce6df; /* apar-red-soft */
+  --accent-foreground: #b82f19;
+  --destructive: #b82f19;
+  --border: #e5dcd6;
+  --input: #e5dcd6;
+  --ring: #e63a1f;
+
+  /* Chart series — red/slate/teal/amber/green, derived from the design tokens. */
+  --chart-1: #e63a1f; /* apar red */
+  --chart-2: #5b6677; /* slate */
+  --chart-3: #d08a1e; /* amber */
+  --chart-4: #2e8f5a; /* green */
+  --chart-5: #7a4e2d; /* warm umber */
+
+  /* Status tones used by pills / badges. */
+  --apar-green: #2e8f5a;
+  --apar-amber: #d08a1e;
+  --apar-slate: #5b6677;
+  --apar-umber: #7a4e2d;
+
+  --radius: 0.5rem;
+
+  /* Sidebar — slightly darker than chrome to create depth without being cold. */
+  --sidebar: #f9f5f2;
+  --sidebar-foreground: #1a1411;
+  --sidebar-primary: #e63a1f;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e63a1f; /* used for active link bg in our nav */
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #e5dcd6;
+  --sidebar-ring: #e63a1f;
+}
+
+.dark {
+  /* Dark theme — warm dark, never blue-grey. */
+  --background: #1b1614;
+  --foreground: #f2eae4;
+  --card: #221c1a;
+  --card-foreground: #f2eae4;
+  --popover: #221c1a;
+  --popover-foreground: #f2eae4;
+
+  --primary: #e63a1f;
+  --primary-foreground: #ffffff;
+  --secondary: #28201e;
+  --secondary-foreground: #f2eae4;
+  --muted: #2e2522;
+  --muted-foreground: #b0a096;
+  --accent: #382d2a;
+  --accent-foreground: #fce6df;
+  --destructive: #e66054;
+  --border: #392f2c;
+  --input: #4a3e3a;
+  --ring: #e63a1f;
+
+  --chart-1: #e63a1f;
+  --chart-2: #8a96a8;
+  --chart-3: #e1a13a;
+  --chart-4: #3fb077;
+  --chart-5: #b07449;
+
+  --apar-green: #3fb077;
+  --apar-amber: #e1a13a;
+  --apar-slate: #8a96a8;
+  --apar-umber: #b07449;
+
+  --sidebar: #221c1a;
+  --sidebar-foreground: #f2eae4;
+  --sidebar-primary: #e63a1f;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e63a1f;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #392f2c;
+  --sidebar-ring: #e63a1f;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: var(--font-inter), system-ui, -apple-system, 'Segoe UI', sans-serif;
+    /* Inter stylistic alternates — open '4', alternate 'I', single-storey 'a' — for tighter ledger feel. */
+    font-feature-settings: 'cv11', 'ss01', 'ss03';
+    line-height: 1.5;
+  }
+  html {
+    @apply font-sans;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+@layer utilities {
+  /* Condensed display utility — used for page titles, KPI values, detail headers. */
+  .font-display {
+    font-family: var(--font-khand), var(--font-inter), system-ui, sans-serif;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+  /* Right-align numeric cells / values across the app. */
+  .num,
+  [data-numeric='true'] {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum';
+  }
+}
+
+/* Respect users who opted into reduced motion at the OS level. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
