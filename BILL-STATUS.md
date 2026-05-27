@@ -128,7 +128,21 @@ The inner repo `apar-dashboard/` has an unusual VCS pattern:
 | 2.2 | `0bd91ac` feat(billing): phase 2.2 | party_billing_profiles CRUD — polymorphic (client/vendor), single-statement ON CONFLICT upsert. |
 | 2.3a | `2686cfe` feat(billing): phase 2.3a | Invoice draft + read actions. New modules: `lib/billing/fy.ts` (pure helpers + 10 unit tests), `lib/server/billing/numbering.ts` (FY-aware document numbering with retry-on-conflict), `lib/server/billing/validation.ts` (billing rule runner — gst_split_mismatch, hsn_digit_count_vs_turnover, place_of_supply_vs_supplier_state), `lib/server/billing/invoices.ts` (createDraftInvoice with idempotency, updateDraftInvoice, getInvoice, listInvoices). |
 | 2.3b | `aba6c87` feat(billing): phase 2.3b | sendInvoice / voidInvoice / markInvoiceViewed state transitions + 0025_billing_event_kinds pgEnum extension (21 new kinds front-loaded for later phases). **sendInvoice currently flips state only — ledger posting deferred to Phase 2.4 follow-up** (requires real documents.id for source_document_id; PDF generator pending dep). voidInvoice already reverses ledger txns when present, so 2.4 wiring will close the loop without further changes here. |
-| 2.4 | _pending_ | PDF generator skeleton + this NEEDS DEP ask. |
+| 2.4 | `63b62ff` feat(billing): phase 2.4 | PDF skeleton (`InvoicePdfData` shape + `totalsRowsFor` helper with 3 unit tests). `renderInvoicePdf` throws until dep is chosen. **Dep approved: `@react-pdf/renderer` — Phase 2.5 follow-up will install + wire.** |
+
+## Phase 3 — estimate server actions ✓
+
+| # | Commit | What |
+|---|---|---|
+| 3.1 + 3.2 + 3.3 | `490535d` feat(billing): phase 3 | `estimates.ts` (CRUD + `sendEstimate` / `markEstimateRejected` / `markEstimateExpired`) and `estimate-conversion.ts` (`markEstimateAccepted`, `convertEstimateToInvoice` with full/partial_pct/partial_amount/partial_lines kinds). Cumulative-link-value tracking auto-flips estimate → 'converted' when total reaches captured_total_paise. No ledger interaction — the invoice that comes out goes through the standard `sendInvoice` flow (still pending Phase 2.5 PDF/ledger wiring). |
+
+## Phase 2.5 follow-up — pending (dep approved: @react-pdf/renderer)
+
+Next commits should:
+1. `npm install @react-pdf/renderer` — single-purpose commit so the package-lock churn is reviewable.
+2. Implement `renderInvoicePdf` in `lib/server/billing/pdf/invoice.ts` against the lib.
+3. Add `uploadInvoicePdf(bytes, invoice) → documentId` — push to Supabase Storage at `invoices/<id>.pdf`, insert `documents` row.
+4. Teach `sendInvoice` (in `invoice-transitions.ts`) to call that path and then post to the ledger via `createDraftTransaction({ kind: 'client_invoice', input })` + `postTransaction(id)`. `voidInvoice` already reverses any posted txn — no change needed there.
 
 ## Stop-and-asks / open items
 
