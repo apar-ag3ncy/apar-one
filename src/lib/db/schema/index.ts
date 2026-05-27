@@ -86,3 +86,6 @@ export * from './billing_settings';
 
 // Billing materialized views (Phase 7)
 export * from './billing_views';
+
+// Reminder schedules (Phase 9)
+export * from './reminder_schedules';
