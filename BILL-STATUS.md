@@ -120,7 +120,33 @@ The inner repo `apar-dashboard/` has an unusual VCS pattern:
 - Continue treating the outer repo as canonical history; commits on
   the inner repo's agent branches are advisory.
 
+## Phase 2 — invoice server actions (in progress)
+
+| # | Commit | What |
+|---|---|---|
+| 2.1 | `b4aefaf` feat(billing): phase 2.1 | service_items CRUD + 0024 fix-up reconciling the Phase 1 service_items DDL drift (drops `default_income_account_id` FK, adds `default_posting_account_code` text NOT NULL default '4100', makes `default_gst_rate_bps` NOT NULL default 1800, reseeds SAC catalog). |
+| 2.2 | `0bd91ac` feat(billing): phase 2.2 | party_billing_profiles CRUD — polymorphic (client/vendor), single-statement ON CONFLICT upsert. |
+| 2.3a | `2686cfe` feat(billing): phase 2.3a | Invoice draft + read actions. New modules: `lib/billing/fy.ts` (pure helpers + 10 unit tests), `lib/server/billing/numbering.ts` (FY-aware document numbering with retry-on-conflict), `lib/server/billing/validation.ts` (billing rule runner — gst_split_mismatch, hsn_digit_count_vs_turnover, place_of_supply_vs_supplier_state), `lib/server/billing/invoices.ts` (createDraftInvoice with idempotency, updateDraftInvoice, getInvoice, listInvoices). |
+| 2.3b | `aba6c87` feat(billing): phase 2.3b | sendInvoice / voidInvoice / markInvoiceViewed state transitions + 0025_billing_event_kinds pgEnum extension (21 new kinds front-loaded for later phases). **sendInvoice currently flips state only — ledger posting deferred to Phase 2.4 follow-up** (requires real documents.id for source_document_id; PDF generator pending dep). voidInvoice already reverses ledger txns when present, so 2.4 wiring will close the loop without further changes here. |
+| 2.4 | _pending_ | PDF generator skeleton + this NEEDS DEP ask. |
+
 ## Stop-and-asks / open items
+
+- **NEEDS DEP — invoice PDF renderer** (BLOCKING Phase 2.4 wiring). Per
+  CLAUDE.md ("Do not introduce new dependencies without explicit
+  approval"), holding off on `npm install` until you choose. Four
+  candidates:
+
+  | Choice | Pros | Cons | Bundle |
+  |---|---|---|---|
+  | `@react-pdf/renderer` | declarative JSX components; great Next.js fit; well-supported for invoice/receipt layouts; streams `Buffer` | flex-only layout (no CSS grid); limited CSS subset | ~250 kB server |
+  | `puppeteer-core` + chromium | full HTML/CSS power; can reuse existing Tailwind components | needs Chromium binary; awkward on Vercel Hobby (`@sparticuz/chromium` workaround); cold start cost | ~50 MB + Chromium |
+  | `pdfkit` | tiny, imperative, pure JS, no JSX dep | tedious table building; no React parity | ~150 kB |
+  | `pdf-lib` | tiny; good for manipulating existing PDFs | manipulation-first; new-doc workflows feel awkward | ~150 kB |
+
+  Recommendation: **`@react-pdf/renderer`** — closest to the project's
+  React/Next.js style; bundle penalty is one-time per cold start; the
+  declarative API maps cleanly onto Rule 46's structured invoice fields.
 
 - **`check:money` violation in dashboard agent's tree** —
   `src/components/entity/billing/reference-rate-pill.tsx:140` uses
