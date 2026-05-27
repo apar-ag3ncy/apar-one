@@ -1,39 +1,64 @@
 # BILL-STATUS — Billing Backend agent notes
 
-## Phase 1 — schema + seeds
+## Phase 1 — COMPLETE ✓ (all 5 commits landed on `agent/billing-backend`)
 
-### Done in this commit (Phase 1.1 of 6)
+| # | Commit | What |
+|---|---|---|
+| 1 | `26bd7da` feat(billing): phase 1.1 | 20 schema files + 0019 migration (tables, enums, indexes, CHECKs, allocation-sum + posted-doc immutability triggers, RLS baseline); `index.ts` and `types/db.ts` re-exports; journal entry. |
+| 2 | `e4db585` feat(billing): phase 1.2 | 0020 adds `1252 Advance-Output-GST-Asset` (asset) and `6600 Bank Charges` (expense) to the chart. |
+| 3 | `9d33080` feat(billing): phase 1.3 | 0021 seeds `tds_reference_sections` (192/194C/194J/194I-b/194I-p/194H/194Q, effective 2025-04-01) and `service_items` SAC catalog (998311/998313/998361/998363/998391/998399 at 18% / 4100). |
+| 4 | `a3a0969` feat(billing): phase 1.4 | 0022 adds 5 new warn-severity validation rules (`gst_split_mismatch`, `hsn_digit_count_vs_turnover`, `credit_note_outside_window`, `advance_tax_default_rate`, `place_of_supply_vs_supplier_state`) and enables the existing `tds_threshold_crossed`. |
+| 5 | `b10f459` feat(billing): phase 1.5 | `lib/rbac.ts` gains 12 billing capabilities; 0023 seeds `role_capabilities` for partner / admin (all) / accountant (10) / manager (3) / employee + viewer (none). |
 
-- 20 schema files under `src/lib/db/schema/` (one — `service_items.ts` —
-  pre-existed as untracked working-tree work; honored its shape rather
-  than overwriting it).
-- `drizzle/0019_billing_phase1.sql` — enums, tables (FK order), indexes,
-  CHECK constraints, allocation-sum triggers (payment + advance),
-  advance-balance refresh trigger, posted-document immutability +
-  no-delete triggers for invoices / credit_notes / bills / receipt
-  vouchers / refund vouchers, RLS baseline (service-role-all).
-- `src/lib/db/schema/index.ts` — billing module re-exports.
-- `src/types/db.ts` — billing model + enum re-exports for the
-  Dashboard / OS agents to consume.
-- `drizzle/meta/_journal.json` — appended `0019_billing_phase1` entry.
+### Schema surface — what's now available for downstream phases
 
-### Not done in this commit (subsequent Phase 1 commits)
+20 tables shipped: `service_items`, `party_billing_profiles`, `invoices`,
+`invoice_lines`, `estimates`, `estimate_lines`, `estimate_invoice_links`,
+`credit_notes`, `credit_note_lines`, `bills`, `bill_lines`, `receipts`,
+`payment_allocations`, `customer_advances`, `advance_allocations`,
+`receipt_vouchers`, `refund_vouchers`, `tds_reference_sections`,
+`invoice_reminder_log`, `billing_settings` (singleton, pre-seeded).
 
-- **1.2** seed `tds_reference_sections` rows (192 / 194C / 194J /
-  194I-b / 194I-p / 194H / 194Q, all effective 2025-04-01).
-- **1.3** seed `service_items` with common SAC catalog (998311,
-  998313, 998361, 998363, 998391, 998399).
-- **1.4** extend `validation_rules` seeds: `gst_split_mismatch`,
-  `hsn_digit_count_vs_turnover`, `tds_threshold_crossed`,
-  `credit_note_outside_window`, `advance_tax_default_rate`,
-  `place_of_supply_vs_supplier_state` (all warn, enabled).
-- **1.5** extend `lib/rbac.ts` CAPABILITIES + DEFAULT_GRANTS + seed
-  `role_capabilities` rows.
-- Add **1252 Advance-Output-GST-Asset** (asset, non-control) +
-  **6600 Bank Charges** (expense, non-control) to the chart of
-  accounts — required by Phase 4 advance + Razorpay postings.
-  (Brief explicitly flagged 1252; verified during anchor read that
-  6600 is also missing from `0007_ledger.sql:94-126`.)
+11 new enums: `invoice_state`, `estimate_state`, `estimate_link_kind`,
+`credit_note_state`, `bill_state`, `bill_attribution`, `receipt_method`,
+`reminder_channel`, `reminder_status`, `gateway_default`,
+`party_default_payment_method`.
+
+12 new capabilities: `create_invoice`, `send_invoice`, `void_invoice`,
+`manage_credit_note`, `manage_estimate`, `receive_payment`,
+`manage_recurring`, `manage_billing_settings`, `manage_service_items`,
+`manage_party_billing_profile`, `view_gst_reports`,
+`manage_tax_reference_sections`.
+
+6 new validation rules (5 net-new + 1 enabled).
+
+8 new chart-of-accounts seeds total (7 TDS sections + 2 accounts —
+note: tds rows live in `tds_reference_sections`, not in the chart;
+actual accounts added = 1252 + 6600).
+
+### What downstream agents can now build on
+
+- **Dashboard agent** can wire up invoice / estimate / credit-note /
+  bill / receipt CRUD lists (TanStack Table) reading via
+  `db.select().from(invoices)...` etc. The header tables + line tables
+  + state enums + RLS baseline are all in place.
+- **OS agent** can spin up the billing app windows. The `entityType` of
+  these new tables is implicit (invoices belong to a client, bills to a
+  vendor); use `client_id` / `vendor_id` FKs directly.
+- Both agents should import types from `@/types/db` (Invoice, Bill, etc.) —
+  the re-export surface is up to date for Phase 1.
+
+### What's NOT in Phase 1 (gates for Phase 2+)
+
+- Server actions (`src/lib/server/billing/**`). Phase 2.
+- Posting templates extending `lib/server/ledger/postings/` for invoice /
+  credit-note / receipt / advance flows. Phase 2-5.
+- PDF generation. Phase 2.4 (will surface NEEDS DEP: notice when chosen).
+- PaymentGateway interface + Razorpay impl. Phase 4 (will surface
+  NEEDS DEP: razorpay + env vars).
+- AR aging materialised view. Phase 7.
+- GSTR-1 / 26Q exports. Phase 8 (will need CA review).
+- Reminder cron. Phase 9.
 
 ## Deviations from the agent brief
 
@@ -97,7 +122,18 @@ The inner repo `apar-dashboard/` has an unusual VCS pattern:
 
 ## Stop-and-asks / open items
 
-None blocking yet. Will surface when reaching:
+- **`check:money` violation in dashboard agent's tree** —
+  `src/components/entity/billing/reference-rate-pill.tsx:140` uses
+  `pct.toFixed(2)`. The file is dashboard-agent territory (not in my
+  write set per the brief). The file is allow-listed via filename
+  pattern in `scripts/check-money.mjs:42` only for
+  `per-client-pnl-table.tsx`; the new `reference-rate-pill.tsx` isn't
+  in the allow-list. Two options for the dashboard agent: add the file
+  to `TO_FIXED_ALLOW`, or refactor to render the percentage some other
+  way. None of my Phase 1 commits touch this file; `npm run check:money`
+  is unrelated to billing-backend changes.
+
+Will surface when reaching:
 
 - **Phase 4.2** (Razorpay) — needs `RAZORPAY_KEY_ID`,
   `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` env vars and the
