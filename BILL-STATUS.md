@@ -136,13 +136,34 @@ The inner repo `apar-dashboard/` has an unusual VCS pattern:
 |---|---|---|
 | 3.1 + 3.2 + 3.3 | `490535d` feat(billing): phase 3 | `estimates.ts` (CRUD + `sendEstimate` / `markEstimateRejected` / `markEstimateExpired`) and `estimate-conversion.ts` (`markEstimateAccepted`, `convertEstimateToInvoice` with full/partial_pct/partial_amount/partial_lines kinds). Cumulative-link-value tracking auto-flips estimate → 'converted' when total reaches captured_total_paise. No ledger interaction — the invoice that comes out goes through the standard `sendInvoice` flow (still pending Phase 2.5 PDF/ledger wiring). |
 
-## Phase 2.5 follow-up — pending (dep approved: @react-pdf/renderer)
+## Phase 2.5 — invoice PDF + ledger wiring ✓
 
-Next commits should:
-1. `npm install @react-pdf/renderer` — single-purpose commit so the package-lock churn is reviewable.
-2. Implement `renderInvoicePdf` in `lib/server/billing/pdf/invoice.ts` against the lib.
-3. Add `uploadInvoicePdf(bytes, invoice) → documentId` — push to Supabase Storage at `invoices/<id>.pdf`, insert `documents` row.
-4. Teach `sendInvoice` (in `invoice-transitions.ts`) to call that path and then post to the ledger via `createDraftTransaction({ kind: 'client_invoice', input })` + `postTransaction(id)`. `voidInvoice` already reverses any posted txn — no change needed there.
+| # | Commit | What |
+|---|---|---|
+| 2.5a | `baa24b4` chore(deps) | `@react-pdf/renderer ^4.5.1` installed (required `--legacy-peer-deps` — pre-existing openai vs zod conflict). |
+| 2.5b | `a074fb9` feat(billing): phase 2.5b | renderInvoicePdf (Rule 46 layout via @react-pdf/renderer) + uploadInvoicePdf (Supabase Storage → documents row) + sendInvoice rewritten as a 5-step pipeline that closes the ledger loop. |
+
+## Phase 4 — payment + advance flow ✓ (no Razorpay)
+
+User opted out of 4.2 (Razorpay impl) and 4.4 (webhook handler) for this build. The interface is shaped so a future Razorpay drop-in is purely additive.
+
+| # | Commit | What |
+|---|---|---|
+| 4.1+4.3 | `b5bc472` feat(billing): phase 4.1+4.3 | `PaymentGateway` interface (`lib/server/payments/gateway.ts`) with `mintPaymentLink` / `verifyWebhookSignature` / `parseWebhookEvent`. `ManualPaymentGateway` no-op impl for bank/UPI/cheque/card receipts. |
+| 4.5 | `d44a3bc` feat(billing): phase 4.5 | `recordManualReceipt` (posts via existing `client_payment_received` template). `allocateReceipt` with FIFO default + invoice state transitions (`partially_paid` / `paid`). |
+| 4.6 | (this build) feat(billing): phase 4.6 | Extended `clientAdvanceReceived` posting template with optional `advanceTaxPaise` (adds Dr 1252 / Cr 2120 GST split). `pdf/upload.ts` generalised to `uploadBillingPdf` per-category. Rule 50 receipt-voucher PDF. `recordCustomerAdvance` orchestrates receipts + receipt_vouchers + customer_advances + ledger + PDF in one DB tx + 1 follow-up storage write. |
+| 4.7+4.8 | `ebdb2a3` feat(billing): phase 4.7+4.8 | `adjustAdvanceToInvoice` (insert advance_allocations + journal Dr 2180/Cr 1200 + Dr 2120/Cr 1252; updates invoice state from combined payment + advance settlements). `issueRefundVoucher` (Rule 51 voucher + PDF + reversing journal Dr 2180/Cr 1120 + Dr 2120/Cr 1252; zeros customer_advances.balance_paise). |
+
+### Razorpay drop-in checklist (when needed)
+
+The Phase 4 build is structurally complete; switching on Razorpay later requires only additive steps — no caller changes:
+
+1. `npm install razorpay --legacy-peer-deps` (in a single chore(deps) commit).
+2. Add `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET` to `lib/env.ts` Zod schema.
+3. Implement `lib/server/payments/razorpay.ts` with `mintPaymentLink` + `verifyWebhookSignature` + `parseWebhookEvent` per the `PaymentGateway` interface.
+4. Add `lib/server/payments/select.ts` to pick the right impl by `billing_settings.gateway_default`.
+5. Add `src/app/api/webhooks/razorpay/route.ts` that calls `gateway.verifyWebhookSignature` → `parseWebhookEvent` → on `payment.captured` insert a `receipts` row with `method='razorpay'` + `razorpay_event_id` (unique index = idempotency) + `gateway_payment_id` + `razorpay_payment_link_id`, look up the invoice via `invoices.razorpay_payment_link_id`, post via `client_payment_received` with the captured amount, then post the gateway fee leg (Dr 6600 / Cr 1120).
+6. Teach `sendInvoice` to call `gateway.mintPaymentLink` after the ledger post and persist `razorpayPaymentLinkId` + `razorpayPaymentLinkUrl` on the invoice.
 
 ## Stop-and-asks / open items
 
