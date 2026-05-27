@@ -4,29 +4,31 @@ import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db/client';
-import { invoices } from '@/lib/db/schema';
+import { invoiceLines, invoices } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors';
 import { logActivity } from '@/lib/activity';
 import { logAudit } from '@/lib/audit';
 import { requireCapability } from '@/lib/rbac';
 import { getActorContext } from '@/lib/server/actor';
-import { reverseTransaction } from '@/lib/server/ledger';
+import { createDraftTransaction, postTransaction, reverseTransaction } from '@/lib/server/ledger';
+
+import { renderInvoicePdf } from './pdf/invoice';
+import { loadInvoicePdfData } from './pdf/load-data';
+import { uploadInvoicePdf } from './pdf/upload';
 
 /**
  * Invoice state-transition actions.
  *
- *   sendInvoice(id)        — draft → sent. Marks sentAt. Per Phase 1 design,
- *     the LEDGER write happens here too (Dr 1200 / Cr 4100 / Cr 2120 via the
- *     existing client_invoice posting template). HOWEVER: the existing
- *     posting template requires a real `documents.id` for source_document_id
- *     (LEDGER-SPEC §1.2 + the source_document_required CHECK). Generating the
- *     invoice PDF lives in Phase 2.4; until that ships, sendInvoice flips the
- *     state and records sentAt + validation_flags but does NOT post to the
- *     ledger. The follow-up Phase 2.4 commit closes that loop. Razorpay link
- *     minting (Phase 4) and Resend email send (Phase 9) are also deferred.
+ *   sendInvoice(id)        — draft → sent. Generates the PDF, uploads to
+ *     `internal-docs/invoices/<id>.pdf`, creates the `documents` row,
+ *     then posts to the ledger via the existing client_invoice template
+ *     (Dr 1200 / Cr 4100 / Cr 2120 per captured tax). On success, the
+ *     invoice row carries `sourceDocumentId` + `postedTransactionId`
+ *     and state='sent'. Razorpay payment-link (Phase 4) and Resend email
+ *     (Phase 9) are still deferred — flags surface in the return value.
  *
- *   voidInvoice(id, reason) — sent → void. If a posted ledger transaction
- *     exists, reverse it; otherwise just flip the state.
+ *   voidInvoice(id, reason) — any-non-void → void. If a posted ledger
+ *     transaction exists, reverse it; otherwise just flip the state.
  *
  *   markInvoiceViewed(id)   — bumps viewed_at. Idempotent (only sets if NULL).
  */
@@ -36,8 +38,9 @@ const InvoiceIdSchema = z.string().uuid();
 export type SendInvoiceResult = {
   id: string;
   state: 'sent';
-  pendingLedger: boolean;
-  pendingPdf: boolean;
+  documentId: string;
+  transactionId: string;
+  validationFlags: Array<{ code: string; severity: string; message: string }>;
   pendingGatewayLink: boolean;
   pendingEmail: boolean;
 };
@@ -47,45 +50,93 @@ export async function sendInvoice(id: string): Promise<SendInvoiceResult> {
   requireCapability(ctx, 'send_invoice');
   const invoiceId = InvoiceIdSchema.parse(id);
 
-  return db.transaction(async (tx) => {
-    const [current] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId)).limit(1);
-    if (!current) throw new AppError('not_found', `invoice ${invoiceId} not found`);
-    if (current.state !== 'draft') {
-      throw new AppError(
-        'validation',
-        `invoice ${invoiceId} is ${current.state}; only drafts may be sent.`,
-      );
-    }
-    if (!current.clientId) {
-      throw new AppError('validation', `invoice ${invoiceId} has no client.`);
-    }
-    if (current.capturedTotalPaise <= 0n) {
-      throw new AppError(
-        'validation',
-        'Invoice total must be > 0 to send. Add at least one priced line.',
-      );
-    }
+  const [current] = await db.select().from(invoices).where(eq(invoices.id, invoiceId)).limit(1);
+  if (!current) throw new AppError('not_found', `invoice ${invoiceId} not found`);
+  if (current.state !== 'draft') {
+    throw new AppError(
+      'validation',
+      `invoice ${invoiceId} is ${current.state}; only drafts may be sent.`,
+    );
+  }
+  if (current.capturedTotalPaise <= 0n) {
+    throw new AppError(
+      'validation',
+      'Invoice total must be > 0 to send. Add at least one priced line.',
+    );
+  }
 
-    // TODO(phase-2.4): generate PDF, upload, set sourceDocumentId.
-    // TODO(phase-4): mint Razorpay payment link via PaymentGateway interface.
-    // TODO(phase-9): send via Resend; log to invoice_reminder_log on send/bounce.
-    // Once those land, this method will additionally:
-    //   1. uploadInvoicePdf(invoiceId) → documentId
-    //   2. createDraftTransaction({ kind: 'client_invoice', input: { ... } })
-    //   3. postTransaction(transactionId)
-    //   4. gateway.mintPaymentLink({ invoiceId, amount: capturedTotalPaise })
-    //   5. resend.emails.send({ to: client.primaryEmail, html, attachments: [pdf] })
-    // Posting + gateway-link + email side-effects are tracked here as
-    // pendingLedger / pendingGatewayLink / pendingEmail so the UI can show
-    // an at-a-glance status.
+  // Step 1 — render the PDF from a freshly-loaded snapshot.
+  const pdfData = await loadInvoicePdfData(invoiceId);
+  const pdfBytes = await renderInvoicePdf(pdfData);
 
-    const now = new Date();
+  // Step 2 — upload to Storage and create the documents row. Storage
+  // write is outside the DB transaction; a later-step failure leaves
+  // the file in place (acceptable for v1 — the file is namespaced by
+  // invoice id and overwritten on the next sendInvoice attempt).
+  const { documentId } = await uploadInvoicePdf({
+    invoiceId,
+    clientId: current.clientId,
+    documentNumber: current.documentNumber,
+    pdfBytes,
+    actorId: ctx.userId,
+  });
 
+  // Step 3 — load lines for the posting template.
+  const lines = await db
+    .select({
+      description: invoiceLines.description,
+      capturedTaxableValuePaise: invoiceLines.capturedTaxableValuePaise,
+      capturedTaxAmountPaise: invoiceLines.capturedTaxAmountPaise,
+      capturedTaxRateBps: invoiceLines.capturedTaxRateBps,
+    })
+    .from(invoiceLines)
+    .where(eq(invoiceLines.invoiceId, invoiceId));
+  if (lines.length === 0) {
+    throw new AppError('validation', `invoice ${invoiceId} has no lines.`);
+  }
+
+  // Step 4 — create + post the ledger transaction via the existing
+  // client_invoice posting template (Dr 1200 / Cr 4100 / Cr 2120 per
+  // captured tax).
+  const draft = await createDraftTransaction(ctx, {
+    kind: 'client_invoice',
+    input: {
+      clientId: current.clientId,
+      projectId: current.projectId ?? undefined,
+      invoiceDocumentId: documentId,
+      invoiceNumber: current.documentNumber,
+      txnDate: current.documentDate,
+      lineItems: lines.map((l) => ({
+        description: l.description,
+        amountPaise: l.capturedTaxableValuePaise,
+        gstAmountPaiseCaptured: l.capturedTaxAmountPaise,
+        gstRateBpsCaptured: l.capturedTaxRateBps,
+      })),
+      notes: current.notes,
+    },
+  });
+
+  // Block-severity flags raise inside createDraftTransaction; warns
+  // attach to draft.validationFlags. The dashboard surfaces them at
+  // compose time; sending here implies the user has acknowledged.
+  const acknowledgedFlags = draft.validationFlags
+    .filter((f) => f.severity === 'warn')
+    .map((f) => f.code);
+  await postTransaction(ctx, {
+    transactionId: draft.transactionId,
+    acknowledgedFlags,
+  });
+
+  // Step 5 — flip invoice state + back-link the doc + posted txn.
+  await db.transaction(async (tx) => {
     await tx
       .update(invoices)
       .set({
         state: 'sent',
-        sentAt: now,
+        sentAt: new Date(),
+        sourceDocumentId: documentId,
+        postedTransactionId: draft.transactionId,
+        validationFlags: draft.validationFlags as unknown as object[],
         updatedBy: ctx.userId,
       })
       .where(eq(invoices.id, invoiceId));
@@ -96,13 +147,14 @@ export async function sendInvoice(id: string): Promise<SendInvoiceResult> {
         entityId: current.clientId,
         actorId: ctx.userId,
         kind: 'invoice.sent',
-        summary: `Invoice ${current.documentNumber} marked sent`,
+        summary: `Invoice ${current.documentNumber} sent`,
         payload: {
           invoice_id: invoiceId,
           document_number: current.documentNumber,
           captured_total_paise: current.capturedTotalPaise.toString(),
-          pending_ledger: true,
-          pending_pdf: true,
+          source_document_id: documentId,
+          posted_transaction_id: draft.transactionId,
+          warn_flags: acknowledgedFlags,
         },
       },
       tx as unknown as typeof db,
@@ -114,20 +166,25 @@ export async function sendInvoice(id: string): Promise<SendInvoiceResult> {
         entityType: 'invoice',
         entityId: invoiceId,
         action: 'update',
-        changes: { state: { before: 'draft', after: 'sent' } },
+        changes: {
+          state: { before: 'draft', after: 'sent' },
+          source_document_id: { before: null, after: documentId },
+          posted_transaction_id: { before: null, after: draft.transactionId },
+        },
       },
       tx as unknown as typeof db,
     );
-
-    return {
-      id: invoiceId,
-      state: 'sent' as const,
-      pendingLedger: true,
-      pendingPdf: true,
-      pendingGatewayLink: true,
-      pendingEmail: true,
-    };
   });
+
+  return {
+    id: invoiceId,
+    state: 'sent' as const,
+    documentId,
+    transactionId: draft.transactionId,
+    validationFlags: draft.validationFlags,
+    pendingGatewayLink: true, // Phase 4 — Razorpay
+    pendingEmail: true, //         Phase 9 — Resend
+  };
 }
 
 export type VoidInvoiceResult = {
