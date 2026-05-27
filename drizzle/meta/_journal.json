@@ -169,6 +169,13 @@
       "when": 1779394600000,
       "tag": "0023_billing_role_capabilities",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1779394700000,
+      "tag": "0024_fix_service_items_shape",
+      "breakpoints": true
     }
   ]
 }
