@@ -154,6 +154,40 @@ User opted out of 4.2 (Razorpay impl) and 4.4 (webhook handler) for this build. 
 | 4.6 | (this build) feat(billing): phase 4.6 | Extended `clientAdvanceReceived` posting template with optional `advanceTaxPaise` (adds Dr 1252 / Cr 2120 GST split). `pdf/upload.ts` generalised to `uploadBillingPdf` per-category. Rule 50 receipt-voucher PDF. `recordCustomerAdvance` orchestrates receipts + receipt_vouchers + customer_advances + ledger + PDF in one DB tx + 1 follow-up storage write. |
 | 4.7+4.8 | `ebdb2a3` feat(billing): phase 4.7+4.8 | `adjustAdvanceToInvoice` (insert advance_allocations + journal Dr 2180/Cr 1200 + Dr 2120/Cr 1252; updates invoice state from combined payment + advance settlements). `issueRefundVoucher` (Rule 51 voucher + PDF + reversing journal Dr 2180/Cr 1120 + Dr 2120/Cr 1252; zeros customer_advances.balance_paise). |
 
+## Phase 5 — credit notes ✓
+
+`feat(billing): phase 5` — `lib/billing/credit-note-window.ts` (CGST §34(2) Nov 30 window helper + tests), Rule 53 PDF, credit-notes CRUD (`createCreditNote` validates ≤ original totals per line, computes `gst_impact_allowed`, seeds `credit_note_outside_window` warn flag when past window), `issueCreditNote` posts the reversing journal (Dr 4100/Cr 1200 + Dr 2120 when allowed; full Dr 4100/Cr 1200 with TODO(human) when commercial-only), `voidCreditNote` reverses the txn.
+
+## Phase 6 — vendor bills ✓
+
+`feat(billing): phase 6` — `lib/server/billing/bills.ts` wraps the existing `vendor_bill` posting template. Discriminated-union input by attribution; `createDraftBill` requires `sourceDocumentId` upfront (caller uploaded vendor PDF first); `recordBill` posts via the template + back-links + flips state; `voidBill` reverses. TDS section normalised against the `TDS_SECTIONS` enum (handles legacy `194I-b` → `194I_building`).
+
+## Phase 7 — AR aging + KPIs ✓
+
+`feat(billing): phase 7` — `0026_billing_views.sql` materialises `ar_aging` (per-invoice outstanding = total − payment_alloc − advance_alloc − issued credit_notes; buckets by_due + by_invoice; aging-bucket indexes) and `billing_kpis` (singleton: total outstanding, oldest days, % in 90+, this-month invoiced + received in IST month boundary, avg days to pay last 90d). `refresh_billing_views()` SECURITY DEFINER fn refreshes both CONCURRENTLY. `lib/server/billing/reports.ts` exposes `getArAging`, `getBillingDashboard` (KPIs + buckets + top 10 debtors), `refreshBillingViews`.
+
+## Phase 8 — exports ✓
+
+`feat(billing): phase 8` — `lib/server/exports/`:
+- `gstr1.ts` `generateGstr1({period: 'YYYY-MM'})` — GSTN Phase-3 JSON with B2B + B2CS + HSN + cdnr sections. **TODO(human): CA review against the live CBIC Offline Utility template before the first filing.**
+- `tds26q.ts` `generateTds26q({fyLabel, quarter})` — quarterly TDS deduction CSV in the NSDL RPU template format. **TODO(human): add a `tds_challans` capture table for the challan-bsr/serial/date columns before the first filing.**
+- `tds-receivable.ts` `tdsReceivableRegister({fyLabel, clientId?})` — register of TDS deducted from Apār by customers, aggregated by section. Drives 26AS / AIS reconciliation at ITR filing.
+
+## Phase 9 — reminders + cron ✓
+
+`feat(billing): phase 9` — `0027_reminder_schedules.sql` adds `reminder_schedules` (per-client OR global default; two partial-unique indexes; seeded global default = 5-step sequence at -3d/0d/+7d/+30d/+60d). `lib/server/billing/reminders.ts`:
+- CRUD: `upsertReminderSchedule`, `listReminderSchedules`, `deleteReminderSchedule` (capability `manage_recurring`).
+- `decideRemindersForToday(todayIst?)` — pure-ish planner: walks open invoices, picks per-client schedule (falling back to global default), matches today's distance-from-due against rule.offset_days, dedupes against today's `invoice_reminder_log` entries.
+- `runDailyReminderCron(sendEmail?)` — for each due reminder: pulls recipient email (primary contact first), composes subject + body, calls `sendEmail` (default = console.warn stub), writes `invoice_reminder_log` (sent | failed), logs `reminder.sent` activity, emits a single audit row per run.
+
+`src/app/api/cron/billing-reminders/route.ts` — POST + GET handlers, shared-secret auth via `Authorization: Bearer $CRON_SECRET`. Returns the run result JSON.
+
+**NEEDS DEP: `resend` for real email send.** Cron is wired and functional today with the stub. To enable real sends:
+1. `npm install resend --legacy-peer-deps`
+2. Implement `src/lib/server/billing/email-sender.ts` using `new Resend(env.RESEND_API_KEY).emails.send(...)`.
+3. Pass it into `runDailyReminderCron(sendEmail)` from the route or via global default.
+4. Add `RESEND_API_KEY` to `lib/env.ts` Zod schema.
+
 ### Razorpay drop-in checklist (when needed)
 
 The Phase 4 build is structurally complete; switching on Razorpay later requires only additive steps — no caller changes:
