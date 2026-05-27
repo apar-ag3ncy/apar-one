@@ -83,3 +83,6 @@ export * from './refund_vouchers';
 export * from './tds_reference_sections';
 export * from './invoice_reminder_log';
 export * from './billing_settings';
+
+// Billing materialized views (Phase 7)
+export * from './billing_views';

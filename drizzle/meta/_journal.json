@@ -183,6 +183,13 @@
       "when": 1779394800000,
       "tag": "0025_billing_event_kinds",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1779394900000,
+      "tag": "0026_billing_views",
+      "breakpoints": true
     }
   ]
 }
